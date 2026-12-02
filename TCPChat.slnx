@@ -11,4 +11,5 @@
   </Folder>
   <Project Path="ChatClient/ChatClient.vcxproj" />
   <Project Path="ChatServer/ChatServer.vcxproj" />
+  <Project Path="ChatTestClient/ChatTestClient.vcxproj" />
 </Solution>
