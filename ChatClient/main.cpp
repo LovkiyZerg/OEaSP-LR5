@@ -1,8 +1,16 @@
+
 #include <iostream>
-#include <string>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 
 #include "../Common/Config.h"
 #include "../Common/SocketUtils.h"
+
+void PrintError(const char* functionName) {
+    std::cerr << functionName
+        << " failed. WSA error: "
+        << WSAGetLastError() << std::endl;
+}
 
 int main() {
     std::string error;
@@ -12,14 +20,55 @@ int main() {
         return 1;
     }
 
-    std::cout << "TCP Chat Client" << std::endl;
-    std::cout << "Winsock initialized" << std::endl;
+    SOCKET clientSocket = socket(
+        AF_INET,
+        SOCK_STREAM,
+        IPPROTO_TCP
+    );
 
-    std::cout << "Server: "
+    if (clientSocket == INVALID_SOCKET) {
+        PrintError("socket");
+        WSACleanup();
+        return 1;
+    }
+
+    sockaddr_in serverAddress{};
+    serverAddress.sin_family = AF_INET;
+    serverAddress.sin_port = htons(chat::kDefaultPort);
+
+    if (InetPtonA(
+        AF_INET,
+        chat::kDefaultHost,
+        &serverAddress.sin_addr
+    ) != 1) {
+        std::cerr << "Invalid server IP address" << std::endl;
+        closesocket(clientSocket);
+        WSACleanup();
+        return 1;
+    }
+
+    std::cout << "Connecting to server "
         << chat::kDefaultHost << ":"
         << chat::kDefaultPort << std::endl;
 
+    if (connect(
+        clientSocket,
+        reinterpret_cast<sockaddr*>(&serverAddress),
+        sizeof(serverAddress)
+    ) == SOCKET_ERROR) {
+        PrintError("connect");
+        closesocket(clientSocket);
+        WSACleanup();
+        return 1;
+    }
+
+    std::cout << "Connected to server successfully"
+        << std::endl;
+
+    closesocket(clientSocket);
     WSACleanup();
+
+    std::cout << "Connection closed" << std::endl;
 
     return 0;
 }
