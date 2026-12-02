@@ -1,0 +1,83 @@
+
+@startuml
+title TCP Chat - Sequence Diagram
+
+autonumber
+
+actor Alice
+actor Bob
+
+participant "Alice Client" as AC
+participant "TCP Chat Server" as S
+participant "Alice Handler\n(worker thread)" as AH
+participant "Bob Handler\n(worker thread)" as BH
+participant "User Registry\n(unordered_map)" as U
+participant "Bob Client" as BC
+
+note over S,U
+Each accepted TCP connection
+is processed in a separate thread.
+end note
+
+== 1. Alice connects and logs in ==
+
+Alice -> AC: Enter username
+AC -> S: connect()
+S -> AH: accept() / start worker
+AC -> AH: LOGIN|Alice
+AH -> U: Check and register Alice
+U --> AH: Username available
+AH --> AC: OK|LOGIN|Welcome, Alice
+AC --> Alice: Login successful
+
+== 2. Bob connects and logs in ==
+
+Bob -> BC: Enter username
+BC -> S: connect()
+S -> BH: accept() / start worker
+BC -> BH: LOGIN|Bob
+BH -> U: Check and register Bob
+U --> BH: Username available
+BH --> BC: OK|LOGIN|Welcome, Bob
+BC --> Bob: Login successful
+
+== 3. List online users ==
+
+Alice -> AC: /users
+AC -> AH: LIST_USERS
+AH -> U: Get active usernames
+U --> AH: Alice, Bob
+AH --> AC: USERS|Alice,Bob
+AC --> Alice: Display online users
+
+== 4. Send private message ==
+
+Alice -> AC: /send Bob Hello!
+AC -> AH: SEND|Bob|Hello!
+AH -> U: Find Bob
+U --> AH: Bob session found
+AH -> BC: MESSAGE|1|Alice|Bob|Hello!
+BC --> Bob: Display incoming message
+AH --> AC: OK|SEND|1
+AC --> Alice: Message sent, ID 1
+
+== 5. Error: recipient not found ==
+
+Alice -> AC: /send David Hello!
+AC -> AH: SEND|David|Hello!
+AH -> U: Find David
+U --> AH: User not found
+AH --> AC: ERROR|USER_NOT_FOUND
+AC --> Alice: Display error
+
+== 6. Alice logs out ==
+
+Alice -> AC: /quit
+AC -> AH: LOGOUT
+AH --> AC: OK|LOGOUT|Logged out
+AH -> U: Remove Alice
+U --> AH: Alice removed
+AH -> AC: Close TCP connection
+AC --> Alice: Connection closed
+
+@enduml
