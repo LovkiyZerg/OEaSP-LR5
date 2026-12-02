@@ -13,6 +13,11 @@
 #include "../Common/Config.h"
 #include "../Common/SocketUtils.h"
 
+#include <atomic>
+#include "../Common/Protocol.h"
+
+std::atomic<std::uint64_t> nextMessageId{ 1 };
+
 struct ClientSession {
     SOCKET socket;
     std::mutex sendMutex;
@@ -105,7 +110,7 @@ void HandleClient(SOCKET clientSocket) {
     const std::string loginPrefix = "LOGIN|";
 
     if (loginRequest.rfind(loginPrefix, 0) != 0) {
-        chat::SendPacket(clientSocket, "ERROR|Login required");
+        chat::SendPacket(clientSocket, "ERROR|LOGIN_REQUIRED|Login required");
         closesocket(clientSocket);
         return;
     }
@@ -113,7 +118,7 @@ void HandleClient(SOCKET clientSocket) {
     std::string username = loginRequest.substr(loginPrefix.size());
 
     if (!IsValidUsername(username)) {
-        chat::SendPacket(clientSocket, "ERROR|Invalid username");
+        chat::SendPacket(clientSocket, "ERROR|INVALID_USERNAME|Invalid username");
         closesocket(clientSocket);
         return;
     }
@@ -132,16 +137,13 @@ void HandleClient(SOCKET clientSocket) {
     }
 
     if (!registered) {
-        chat::SendPacket(
-            clientSocket,
-            "ERROR|Username already taken"
-        );
+        chat::SendPacket(clientSocket, "ERROR|USERNAME_TAKEN|Username already taken");
 
         closesocket(clientSocket);
         return;
     }
 
-    if (!SendToSession(session, "OK|Welcome, " + username)) {
+    if (!SendToSession(session, "OK|LOGIN|Welcome, " + username)) {
         DisconnectUser(username, session);
         return;
     }
@@ -161,7 +163,7 @@ void HandleClient(SOCKET clientSocket) {
         }
 
         if (request == "LOGOUT") {
-            SendToSession(session, "OK|Logged out");
+            SendToSession(session, "OK|LOGOUT|Logged out");
             break;
         }
 
@@ -198,13 +200,13 @@ void HandleClient(SOCKET clientSocket) {
         const std::string sendPrefix = "SEND|";
 
         if (request.rfind(sendPrefix, 0) == 0) {
-            std::size_t separator = request.find(
-                '|',
-                sendPrefix.size()
-            );
+            std::size_t separator = request.find('|', sendPrefix.size());
 
             if (separator == std::string::npos) {
-                SendToSession(session, "ERROR|Invalid SEND format");
+                SendToSession(
+                    session,
+                    "ERROR|INVALID_FORMAT|Expected SEND|recipient|text"
+                );
                 continue;
             }
 
@@ -215,8 +217,19 @@ void HandleClient(SOCKET clientSocket) {
 
             std::string messageText = request.substr(separator + 1);
 
-            if (recipient.empty() || messageText.empty()) {
-                SendToSession(session, "ERROR|Recipient and text are required");
+            if (!IsValidUsername(recipient)) {
+                SendToSession(
+                    session,
+                    "ERROR|INVALID_RECIPIENT|Invalid recipient name"
+                );
+                continue;
+            }
+
+            if (messageText.empty()) {
+                SendToSession(
+                    session,
+                    "ERROR|EMPTY_MESSAGE|Message text is empty"
+                );
                 continue;
             }
 
@@ -233,27 +246,63 @@ void HandleClient(SOCKET clientSocket) {
             }
 
             if (!recipientSession) {
-                SendToSession(session, "ERROR|User not found");
+                SendToSession(
+                    session,
+                    "ERROR|USER_NOT_FOUND|User not found"
+                );
                 continue;
             }
 
-            std::string delivery =
-                "MESSAGE|" + username + "|" + recipient + "|" + messageText;
+            chat::Message message;
+
+            message.id = nextMessageId.fetch_add(1);
+            message.sender = username;
+            message.recipient = recipient;
+            message.text = messageText;
+
+            std::string delivery = chat::SerializeMessage(message);
+
+            if (delivery.size() > chat::kMaxPayloadSize) {
+                SendToSession(
+                    session,
+                    "ERROR|MESSAGE_TOO_LARGE|Message exceeds maximum size"
+                );
+                continue;
+            }
 
             if (!SendToSession(recipientSession, delivery)) {
-                SendToSession(session, "ERROR|Message delivery failed");
+                DisconnectUser(recipient, recipientSession);
+
+                SendToSession(
+                    session,
+                    "ERROR|DELIVERY_FAILED|Message delivery failed"
+                );
+
                 continue;
             }
 
-            SendToSession(
+            if (!SendToSession(
                 session,
-                "OK|Message sent to " + recipient
-            );
+                "OK|SEND|" + std::to_string(message.id)
+            )) {
+                break;
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(consoleMutex);
+
+                std::cout << "Message #" << message.id
+                    << " from " << username
+                    << " to " << recipient << std::endl;
+            }
 
             continue;
         }
 
-        SendToSession(session, "ERROR|Unknown command");
+        SendToSession(
+            session,
+            "ERROR|UNKNOWN_COMMAND|Unknown command"
+        );
     }
 
     DisconnectUser(username, session);

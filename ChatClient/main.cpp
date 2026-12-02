@@ -46,32 +46,69 @@ void ReceiveMessages(SOCKET socket) {
             }
 
             std::size_t second = response.find('|', first + 1);
+            std::size_t third = response.find('|', second + 1);
 
-            if (second == std::string::npos) {
+            if (second == std::string::npos ||
+                third == std::string::npos) {
                 PrintLine("Invalid incoming message");
                 continue;
             }
 
-            std::string sender = response.substr(8, first - 8);
-            std::string recipient = response.substr(
+            std::string id = response.substr(8, first - 8);
+            std::string sender = response.substr(
                 first + 1,
                 second - first - 1
             );
 
-            std::string text = response.substr(second + 1);
+            std::string recipient = response.substr(
+                second + 1,
+                third - second - 1
+            );
+
+            std::string text = response.substr(third + 1);
+
+            try {
+                std::stoull(id);
+            }
+            catch (...) {
+                PrintLine("Invalid message ID");
+                continue;
+            }
 
             PrintLine(
-                "[" + sender + " -> " + recipient + "] " + text
+                "[Message #" + id + "] "
+                + sender + " -> " + recipient + ": " + text
+            );
+        }
+        else if (response.rfind("OK|SEND|", 0) == 0) {
+            PrintLine(
+                "[Server] Message sent. ID: " + response.substr(8)
             );
         }
         else if (response.rfind("OK|", 0) == 0) {
             PrintLine("[Server] " + response.substr(3));
         }
         else if (response.rfind("ERROR|", 0) == 0) {
-            PrintLine("[Error] " + response.substr(6));
+            std::size_t separator = response.find('|', 6);
+
+            if (separator == std::string::npos) {
+                PrintLine("[Error] " + response.substr(6));
+            }
+            else {
+                std::string code = response.substr(
+                    6,
+                    separator - 6
+                );
+
+                std::string description = response.substr(
+                    separator + 1
+                );
+
+                PrintLine("[Error " + code + "] " + description);
+            }
         }
         else {
-            PrintLine(response);
+            PrintLine("Unknown server response: " + response);
         }
     }
 
@@ -150,12 +187,23 @@ int main() {
         return 1;
     }
 
-    if (response.rfind("OK|", 0) != 0) {
-        std::cerr << response << std::endl;
+    if (response.rfind("OK|LOGIN|", 0) != 0) {
+        std::size_t separator = response.find('|', 6);
+
+        if (response.rfind("ERROR|", 0) == 0 &&
+            separator != std::string::npos) {
+            std::cerr << response.substr(separator + 1) << std::endl;
+        }
+        else {
+            std::cerr << response << std::endl;
+        }
+
         closesocket(clientSocket);
         WSACleanup();
         return 1;
     }
+
+    std::cout << response.substr(9) << std::endl;
 
     std::cout << response.substr(3) << std::endl;
 
@@ -222,7 +270,6 @@ int main() {
         PrintLine("Unknown command. Use /users, /send or /quit");
     }
 
-    shutdown(clientSocket, SD_BOTH);
     receiverThread.join();
 
     closesocket(clientSocket);
