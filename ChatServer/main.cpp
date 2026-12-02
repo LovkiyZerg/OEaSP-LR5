@@ -1,15 +1,55 @@
 #include <iostream>
 #include <string>
+#include <thread>
+#include <mutex>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
 #include "../Common/Config.h"
 #include "../Common/SocketUtils.h"
 
+std::mutex consoleMutex;
+
 void PrintError(const char* functionName) {
+    std::lock_guard<std::mutex> lock(consoleMutex);
+
     std::cerr << functionName
         << " failed. WSA error: "
         << WSAGetLastError() << std::endl;
+}
+
+void HandleClient(SOCKET clientSocket) {
+    {
+        std::lock_guard<std::mutex> lock(consoleMutex);
+        std::cout << "Client handler started" << std::endl;
+    }
+
+    while (true) {
+        std::string request;
+
+        if (!chat::ReceivePacket(clientSocket, request)) {
+            break;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(consoleMutex);
+            std::cout << "Received: " << request << std::endl;
+        }
+
+        std::string response = "Server received: " + request;
+
+        if (!chat::SendPacket(clientSocket, response)) {
+            PrintError("SendPacket");
+            break;
+        }
+    }
+
+    closesocket(clientSocket);
+
+    {
+        std::lock_guard<std::mutex> lock(consoleMutex);
+        std::cout << "Client disconnected" << std::endl;
+    }
 }
 
 int main() {
@@ -69,58 +109,30 @@ int main() {
         << chat::kDefaultHost << ":"
         << chat::kDefaultPort << std::endl;
 
-    sockaddr_in clientAddress{};
-    int clientAddressLength = sizeof(clientAddress);
+    while (true) {
+        SOCKET clientSocket = accept(
+            serverSocket,
+            nullptr,
+            nullptr
+        );
 
-    SOCKET clientSocket = accept(
-        serverSocket,
-        reinterpret_cast<sockaddr*>(&clientAddress),
-        &clientAddressLength
-    );
-
-    if (clientSocket == INVALID_SOCKET) {
-        PrintError("accept");
-        closesocket(serverSocket);
-        WSACleanup();
-        return 1;
-    }
-
-    char clientIP[INET_ADDRSTRLEN]{};
-
-    InetNtopA(
-        AF_INET,
-        &clientAddress.sin_addr,
-        clientIP,
-        sizeof(clientIP)
-    );
-
-    std::cout << "Client connected: "
-        << clientIP << ":"
-        << ntohs(clientAddress.sin_port) << std::endl;
-
-    std::string request;
-
-    if (!chat::ReceivePacket(clientSocket, request)) {
-        std::cerr << "Failed to receive message" << std::endl;
-    }
-    else {
-        std::cout << "Received: " << request << std::endl;
-
-        std::string response = "Server received: " + request;
-
-        if (chat::SendPacket(clientSocket, response)) {
-            std::cout << "Response sent" << std::endl;
+        if (clientSocket == INVALID_SOCKET) {
+            PrintError("accept");
+            break;
         }
-        else {
-            PrintError("SendPacket");
-        }
+
+        std::cout << "New client connected" << std::endl;
+
+        std::thread clientThread(
+            HandleClient,
+            clientSocket
+        );
+
+        clientThread.detach();
     }
 
-    closesocket(clientSocket);
     closesocket(serverSocket);
     WSACleanup();
-
-    std::cout << "Server stopped" << std::endl;
 
     return 0;
 }

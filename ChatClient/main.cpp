@@ -61,31 +61,34 @@ int main() {
     }
 
     std::cout << "Connected to server" << std::endl;
+    std::cout << "Enter /quit to disconnect" << std::endl;
 
     std::string message;
 
-    std::cout << "Enter message: ";
-    std::getline(std::cin, message);
+    while (true) {
+        std::cout << "> ";
+        std::getline(std::cin, message);
 
-    if (!chat::SendPacket(clientSocket, message)) {
-        PrintError("SendPacket");
-        closesocket(clientSocket);
-        WSACleanup();
-        return 1;
+        if (!std::cin || message == "/quit") {
+            break;
+        }
+
+        if (!chat::SendPacket(clientSocket, message)) {
+            PrintError("SendPacket");
+            break;
+        }
+
+        std::string response;
+
+        if (!chat::ReceivePacket(clientSocket, response)) {
+            std::cerr << "Server disconnected" << std::endl;
+            break;
+        }
+
+        std::cout << response << std::endl;
     }
 
-    std::cout << "Message sent" << std::endl;
-
-    std::string response;
-
-    if (!chat::ReceivePacket(clientSocket, response)) {
-        PrintError("ReceivePacket");
-    }
-    else {
-        std::cout << "Server response: "
-            << response << std::endl;
-    }
-
+    shutdown(clientSocket, SD_BOTH);
     closesocket(clientSocket);
     WSACleanup();
 
