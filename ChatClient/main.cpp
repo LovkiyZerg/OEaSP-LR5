@@ -1,5 +1,5 @@
-
 #include <iostream>
+#include <string>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -47,9 +47,7 @@ int main() {
         return 1;
     }
 
-    std::cout << "Connecting to server "
-        << chat::kDefaultHost << ":"
-        << chat::kDefaultPort << std::endl;
+    std::cout << "Connecting to server..." << std::endl;
 
     if (connect(
         clientSocket,
@@ -62,8 +60,31 @@ int main() {
         return 1;
     }
 
-    std::cout << "Connected to server successfully"
-        << std::endl;
+    std::cout << "Connected to server" << std::endl;
+
+    std::string message;
+
+    std::cout << "Enter message: ";
+    std::getline(std::cin, message);
+
+    if (!chat::SendPacket(clientSocket, message)) {
+        PrintError("SendPacket");
+        closesocket(clientSocket);
+        WSACleanup();
+        return 1;
+    }
+
+    std::cout << "Message sent" << std::endl;
+
+    std::string response;
+
+    if (!chat::ReceivePacket(clientSocket, response)) {
+        PrintError("ReceivePacket");
+    }
+    else {
+        std::cout << "Server response: "
+            << response << std::endl;
+    }
 
     closesocket(clientSocket);
     WSACleanup();

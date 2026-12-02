@@ -1,4 +1,5 @@
 #include "SocketUtils.h"
+#include "Config.h"
 
 namespace chat {
 
@@ -53,6 +54,70 @@ namespace chat {
             }
 
             totalReceived += received;
+        }
+
+        return true;
+    }
+
+    bool SendPacket(SOCKET socket, const std::string& payload) {
+        if (payload.size() > kMaxPayloadSize) {
+            return false;
+        }
+
+        std::uint32_t size =
+            static_cast<std::uint32_t>(payload.size());
+
+        std::uint32_t networkSize = htonl(size);
+
+        if (!SendAll(
+            socket,
+            reinterpret_cast<const char*>(&networkSize),
+            sizeof(networkSize)
+        )) {
+            return false;
+        }
+
+        if (size == 0) {
+            return true;
+        }
+
+        return SendAll(
+            socket,
+            payload.data(),
+            static_cast<int>(size)
+        );
+    }
+
+    bool ReceivePacket(SOCKET socket, std::string& payload) {
+        std::uint32_t networkSize = 0;
+
+        if (!ReceiveExact(
+            socket,
+            reinterpret_cast<char*>(&networkSize),
+            sizeof(networkSize)
+        )) {
+            return false;
+        }
+
+        std::uint32_t size = ntohl(networkSize);
+
+        if (size > kMaxPayloadSize) {
+            return false;
+        }
+
+        payload.assign(size, '\0');
+
+        if (size == 0) {
+            return true;
+        }
+
+        if (!ReceiveExact(
+            socket,
+            payload.data(),
+            static_cast<int>(size)
+        )) {
+            payload.clear();
+            return false;
         }
 
         return true;

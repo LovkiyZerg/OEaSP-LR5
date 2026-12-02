@@ -15,4 +15,8 @@ namespace chat {
 
     bool ReceiveExact(SOCKET socket, char* buffer, int size);
 
+    bool SendPacket(SOCKET socket, const std::string& payload);
+
+    bool ReceivePacket(SOCKET socket, std::string& payload);
+
 }

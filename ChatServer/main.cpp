@@ -1,4 +1,5 @@
 #include <iostream>
+#include <string>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -18,8 +19,6 @@ int main() {
         std::cerr << error << std::endl;
         return 1;
     }
-
-    std::cout << "Winsock initialized" << std::endl;
 
     SOCKET serverSocket = socket(
         AF_INET,
@@ -43,7 +42,6 @@ int main() {
         &serverAddress.sin_addr
     ) != 1) {
         std::cerr << "Invalid server IP address" << std::endl;
-
         closesocket(serverSocket);
         WSACleanup();
         return 1;
@@ -55,25 +53,21 @@ int main() {
         sizeof(serverAddress)
     ) == SOCKET_ERROR) {
         PrintError("bind");
-
         closesocket(serverSocket);
         WSACleanup();
         return 1;
     }
-
-    std::cout << "Server bound to "
-        << chat::kDefaultHost << ":"
-        << chat::kDefaultPort << std::endl;
 
     if (listen(serverSocket, SOMAXCONN) == SOCKET_ERROR) {
         PrintError("listen");
-
         closesocket(serverSocket);
         WSACleanup();
         return 1;
     }
 
-    std::cout << "Server is listening..." << std::endl;
+    std::cout << "Server is listening on "
+        << chat::kDefaultHost << ":"
+        << chat::kDefaultPort << std::endl;
 
     sockaddr_in clientAddress{};
     int clientAddressLength = sizeof(clientAddress);
@@ -86,7 +80,6 @@ int main() {
 
     if (clientSocket == INVALID_SOCKET) {
         PrintError("accept");
-
         closesocket(serverSocket);
         WSACleanup();
         return 1;
@@ -103,12 +96,28 @@ int main() {
 
     std::cout << "Client connected: "
         << clientIP << ":"
-        << ntohs(clientAddress.sin_port)
-        << std::endl;
+        << ntohs(clientAddress.sin_port) << std::endl;
+
+    std::string request;
+
+    if (!chat::ReceivePacket(clientSocket, request)) {
+        std::cerr << "Failed to receive message" << std::endl;
+    }
+    else {
+        std::cout << "Received: " << request << std::endl;
+
+        std::string response = "Server received: " + request;
+
+        if (chat::SendPacket(clientSocket, response)) {
+            std::cout << "Response sent" << std::endl;
+        }
+        else {
+            PrintError("SendPacket");
+        }
+    }
 
     closesocket(clientSocket);
     closesocket(serverSocket);
-
     WSACleanup();
 
     std::cout << "Server stopped" << std::endl;
