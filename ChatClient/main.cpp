@@ -176,6 +176,11 @@ int main() {
         std::getline(std::cin, input);
 
         if (!std::cin || input == "/quit") {
+            if (!chat::SendPacket(clientSocket, "LOGOUT")) {
+                PrintError("SendPacket");
+                shutdown(clientSocket, SD_BOTH);
+            }
+
             break;
         }
 

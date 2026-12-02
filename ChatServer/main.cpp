@@ -160,6 +160,11 @@ void HandleClient(SOCKET clientSocket) {
             break;
         }
 
+        if (request == "LOGOUT") {
+            SendToSession(session, "OK|Logged out");
+            break;
+        }
+
         if (request == "LIST_USERS") {
             std::vector<std::string> usernames;
 
