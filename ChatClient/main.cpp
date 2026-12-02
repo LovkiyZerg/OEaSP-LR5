@@ -60,7 +60,38 @@ int main() {
         return 1;
     }
 
-    std::cout << "Connected to server" << std::endl;
+    std::string username;
+
+    std::cout << "Enter username: ";
+    std::getline(std::cin, username);
+
+    if (!std::cin || !chat::SendPacket(
+        clientSocket,
+        "LOGIN|" + username
+    )) {
+        std::cerr << "Failed to send login request" << std::endl;
+        closesocket(clientSocket);
+        WSACleanup();
+        return 1;
+    }
+
+    std::string response;
+
+    if (!chat::ReceivePacket(clientSocket, response)) {
+        std::cerr << "Failed to receive login response" << std::endl;
+        closesocket(clientSocket);
+        WSACleanup();
+        return 1;
+    }
+
+    if (response.rfind("OK|", 0) != 0) {
+        std::cerr << response << std::endl;
+        closesocket(clientSocket);
+        WSACleanup();
+        return 1;
+    }
+
+    std::cout << response.substr(3) << std::endl;
     std::cout << "Enter /quit to disconnect" << std::endl;
 
     std::string message;
@@ -77,8 +108,6 @@ int main() {
             PrintError("SendPacket");
             break;
         }
-
-        std::string response;
 
         if (!chat::ReceivePacket(clientSocket, response)) {
             std::cerr << "Server disconnected" << std::endl;
