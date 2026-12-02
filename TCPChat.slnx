@@ -1,0 +1,14 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/Common/">
+    <File Path="Config.h" />
+    <File Path="Protocol.h" />
+    <File Path="SocketUtils.cpp" />
+    <File Path="SocketUtils.h" />
+  </Folder>
+  <Project Path="ChatClient/ChatClient.vcxproj" />
+  <Project Path="ChatServer/ChatServer.vcxproj" />
+</Solution>
