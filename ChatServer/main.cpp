@@ -2,18 +2,29 @@
 #include <string>
 #include <thread>
 #include <mutex>
-#include <unordered_map>
+#include <memory>
+#include <vector>
 #include <algorithm>
 #include <cctype>
+#include <unordered_map>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
 #include "../Common/Config.h"
 #include "../Common/SocketUtils.h"
 
+struct ClientSession {
+    SOCKET socket;
+    std::mutex sendMutex;
+    bool active = true;
+
+    explicit ClientSession(SOCKET value) : socket(value) {}
+};
+
 std::mutex consoleMutex;
 std::mutex usersMutex;
-std::unordered_map<std::string, SOCKET> users;
+
+std::unordered_map<std::string, std::shared_ptr<ClientSession>> users;
 
 void PrintError(const char* functionName) {
     std::lock_guard<std::mutex> lock(consoleMutex);
@@ -37,6 +48,52 @@ bool IsValidUsername(const std::string& username) {
     );
 }
 
+bool SendToSession(
+    const std::shared_ptr<ClientSession>& session,
+    const std::string& message
+) {
+    std::lock_guard<std::mutex> lock(session->sendMutex);
+
+    if (!session->active) {
+        return false;
+    }
+
+    return chat::SendPacket(session->socket, message);
+}
+
+void DisconnectUser(
+    const std::string& username,
+    const std::shared_ptr<ClientSession>& session
+) {
+    {
+        std::lock_guard<std::mutex> lock(usersMutex);
+
+        auto it = users.find(username);
+
+        if (it != users.end() && it->second == session) {
+            users.erase(it);
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(session->sendMutex);
+
+        if (session->active) {
+            session->active = false;
+            shutdown(session->socket, SD_BOTH);
+            closesocket(session->socket);
+            session->socket = INVALID_SOCKET;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(consoleMutex);
+
+        std::cout << "User disconnected: "
+            << username << std::endl;
+    }
+}
+
 void HandleClient(SOCKET clientSocket) {
     std::string loginRequest;
 
@@ -45,25 +102,23 @@ void HandleClient(SOCKET clientSocket) {
         return;
     }
 
-    const std::string prefix = "LOGIN|";
+    const std::string loginPrefix = "LOGIN|";
 
-    if (loginRequest.rfind(prefix, 0) != 0) {
+    if (loginRequest.rfind(loginPrefix, 0) != 0) {
         chat::SendPacket(clientSocket, "ERROR|Login required");
         closesocket(clientSocket);
         return;
     }
 
-    std::string username = loginRequest.substr(prefix.size());
+    std::string username = loginRequest.substr(loginPrefix.size());
 
     if (!IsValidUsername(username)) {
-        chat::SendPacket(
-            clientSocket,
-            "ERROR|Invalid username"
-        );
-
+        chat::SendPacket(clientSocket, "ERROR|Invalid username");
         closesocket(clientSocket);
         return;
     }
+
+    auto session = std::make_shared<ClientSession>(clientSocket);
 
     bool registered = false;
 
@@ -71,7 +126,7 @@ void HandleClient(SOCKET clientSocket) {
         std::lock_guard<std::mutex> lock(usersMutex);
 
         if (users.find(username) == users.end()) {
-            users.emplace(username, clientSocket);
+            users.emplace(username, session);
             registered = true;
         }
     }
@@ -86,13 +141,8 @@ void HandleClient(SOCKET clientSocket) {
         return;
     }
 
-    if (!chat::SendPacket(
-        clientSocket,
-        "OK|Welcome, " + username
-    )) {
-        std::lock_guard<std::mutex> lock(usersMutex);
-        users.erase(username);
-        closesocket(clientSocket);
+    if (!SendToSession(session, "OK|Welcome, " + username)) {
+        DisconnectUser(username, session);
         return;
     }
 
@@ -110,39 +160,98 @@ void HandleClient(SOCKET clientSocket) {
             break;
         }
 
-        {
-            std::lock_guard<std::mutex> lock(consoleMutex);
+        if (request == "LIST_USERS") {
+            std::vector<std::string> usernames;
 
-            std::cout << "[" << username << "] "
-                << request << std::endl;
+            {
+                std::lock_guard<std::mutex> lock(usersMutex);
+
+                for (const auto& user : users) {
+                    usernames.push_back(user.first);
+                }
+            }
+
+            std::sort(usernames.begin(), usernames.end());
+
+            std::string response = "USERS|";
+
+            for (std::size_t i = 0; i < usernames.size(); ++i) {
+                if (i > 0) {
+                    response += ",";
+                }
+
+                response += usernames[i];
+            }
+
+            if (!SendToSession(session, response)) {
+                break;
+            }
+
+            continue;
         }
 
-        std::string response =
-            "Server received from " + username + ": " + request;
+        const std::string sendPrefix = "SEND|";
 
-        if (!chat::SendPacket(clientSocket, response)) {
-            break;
+        if (request.rfind(sendPrefix, 0) == 0) {
+            std::size_t separator = request.find(
+                '|',
+                sendPrefix.size()
+            );
+
+            if (separator == std::string::npos) {
+                SendToSession(session, "ERROR|Invalid SEND format");
+                continue;
+            }
+
+            std::string recipient = request.substr(
+                sendPrefix.size(),
+                separator - sendPrefix.size()
+            );
+
+            std::string messageText = request.substr(separator + 1);
+
+            if (recipient.empty() || messageText.empty()) {
+                SendToSession(session, "ERROR|Recipient and text are required");
+                continue;
+            }
+
+            std::shared_ptr<ClientSession> recipientSession;
+
+            {
+                std::lock_guard<std::mutex> lock(usersMutex);
+
+                auto it = users.find(recipient);
+
+                if (it != users.end()) {
+                    recipientSession = it->second;
+                }
+            }
+
+            if (!recipientSession) {
+                SendToSession(session, "ERROR|User not found");
+                continue;
+            }
+
+            std::string delivery =
+                "MESSAGE|" + username + "|" + recipient + "|" + messageText;
+
+            if (!SendToSession(recipientSession, delivery)) {
+                SendToSession(session, "ERROR|Message delivery failed");
+                continue;
+            }
+
+            SendToSession(
+                session,
+                "OK|Message sent to " + recipient
+            );
+
+            continue;
         }
+
+        SendToSession(session, "ERROR|Unknown command");
     }
 
-    {
-        std::lock_guard<std::mutex> lock(usersMutex);
-
-        auto it = users.find(username);
-
-        if (it != users.end() && it->second == clientSocket) {
-            users.erase(it);
-        }
-    }
-
-    closesocket(clientSocket);
-
-    {
-        std::lock_guard<std::mutex> lock(consoleMutex);
-
-        std::cout << "User disconnected: "
-            << username << std::endl;
-    }
+    DisconnectUser(username, session);
 }
 
 int main() {

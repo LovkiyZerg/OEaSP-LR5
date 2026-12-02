@@ -1,15 +1,81 @@
 #include <iostream>
 #include <string>
+#include <thread>
+#include <mutex>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
 #include "../Common/Config.h"
 #include "../Common/SocketUtils.h"
 
+std::mutex outputMutex;
+
+void PrintLine(const std::string& message) {
+    std::lock_guard<std::mutex> lock(outputMutex);
+    std::cout << message << std::endl;
+}
+
 void PrintError(const char* functionName) {
-    std::cerr << functionName
-        << " failed. WSA error: "
-        << WSAGetLastError() << std::endl;
+    PrintLine(
+        std::string(functionName) +
+        " failed. WSA error: " +
+        std::to_string(WSAGetLastError())
+    );
+}
+
+void ReceiveMessages(SOCKET socket) {
+    std::string response;
+
+    while (chat::ReceivePacket(socket, response)) {
+        if (response.rfind("USERS|", 0) == 0) {
+            std::string userList = response.substr(6);
+
+            if (userList.empty()) {
+                PrintLine("Online users: none");
+            }
+            else {
+                PrintLine("Online users: " + userList);
+            }
+        }
+        else if (response.rfind("MESSAGE|", 0) == 0) {
+            std::size_t first = response.find('|', 8);
+
+            if (first == std::string::npos) {
+                PrintLine("Invalid incoming message");
+                continue;
+            }
+
+            std::size_t second = response.find('|', first + 1);
+
+            if (second == std::string::npos) {
+                PrintLine("Invalid incoming message");
+                continue;
+            }
+
+            std::string sender = response.substr(8, first - 8);
+            std::string recipient = response.substr(
+                first + 1,
+                second - first - 1
+            );
+
+            std::string text = response.substr(second + 1);
+
+            PrintLine(
+                "[" + sender + " -> " + recipient + "] " + text
+            );
+        }
+        else if (response.rfind("OK|", 0) == 0) {
+            PrintLine("[Server] " + response.substr(3));
+        }
+        else if (response.rfind("ERROR|", 0) == 0) {
+            PrintLine("[Error] " + response.substr(6));
+        }
+        else {
+            PrintLine(response);
+        }
+    }
+
+    PrintLine("Server connection closed");
 }
 
 int main() {
@@ -92,32 +158,68 @@ int main() {
     }
 
     std::cout << response.substr(3) << std::endl;
-    std::cout << "Enter /quit to disconnect" << std::endl;
 
-    std::string message;
+    std::thread receiverThread(
+        ReceiveMessages,
+        clientSocket
+    );
+
+    std::cout << "Commands:" << std::endl;
+    std::cout << "/users" << std::endl;
+    std::cout << "/send username message" << std::endl;
+    std::cout << "/quit" << std::endl;
+
+    std::string input;
 
     while (true) {
         std::cout << "> ";
-        std::getline(std::cin, message);
+        std::getline(std::cin, input);
 
-        if (!std::cin || message == "/quit") {
+        if (!std::cin || input == "/quit") {
             break;
         }
 
-        if (!chat::SendPacket(clientSocket, message)) {
-            PrintError("SendPacket");
-            break;
+        if (input == "/users") {
+            if (!chat::SendPacket(clientSocket, "LIST_USERS")) {
+                PrintError("SendPacket");
+                break;
+            }
+
+            continue;
         }
 
-        if (!chat::ReceivePacket(clientSocket, response)) {
-            std::cerr << "Server disconnected" << std::endl;
-            break;
+        if (input.rfind("/send ", 0) == 0) {
+            std::string content = input.substr(6);
+
+            std::size_t separator = content.find(' ');
+
+            if (separator == std::string::npos ||
+                separator == 0 ||
+                separator + 1 >= content.size()) {
+                PrintLine("Usage: /send username message");
+                continue;
+            }
+
+            std::string recipient = content.substr(0, separator);
+            std::string message = content.substr(separator + 1);
+
+            if (!chat::SendPacket(
+                clientSocket,
+                "SEND|" + recipient + "|" + message
+            )) {
+                PrintError("SendPacket");
+                break;
+            }
+
+            continue;
         }
 
-        std::cout << response << std::endl;
+        PrintLine("Unknown command. Use /users, /send or /quit");
     }
 
     shutdown(clientSocket, SD_BOTH);
+    receiverThread.join();
+
     closesocket(clientSocket);
     WSACleanup();
 
